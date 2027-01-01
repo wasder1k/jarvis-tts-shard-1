@@ -1,0 +1,11 @@
+{
+  "shard": "jarvis-tts-shard-1",
+  "repo": "wasder1k/jarvis-tts-shard-1",
+  "model": "ru_jarvis_shard1",
+  "generated": 0,
+  "target": 16250,
+  "percent": 0.0,
+  "status": "queued",
+  "run_url": "",
+  "updated_at": "2027-01-01T17:45:04Z"
+}
