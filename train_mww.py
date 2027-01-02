@@ -211,15 +211,31 @@ def synthesize_clip(phrase: str, voice_onnx: str, out_path: Path,
     )
     env["ESPEAK_DATA_PATH"] = str(PIPER_ESPEAK.resolve())
 
-    result = subprocess.run(
-        [str(PIPER_BIN.resolve()), "--model", str(voice_onnx),
-         "--output_file", str(out_path),
-         "--length_scale", str(length_scale),
-         "--noise_scale", str(noise_scale),
-         "--noise_w", str(noise_w)],
-        input=phrase, text=True, capture_output=True, env=env,
-    )
+    cmd = [
+        str(PIPER_BIN.resolve()), "--model", str(voice_onnx),
+        "--output_file", str(out_path),
+        "--length_scale", str(length_scale),
+        "--noise_scale", str(noise_scale),
+        "--noise_w", str(noise_w),
+    ]
+    try:
+        result = subprocess.run(
+            cmd, input=phrase, text=True, capture_output=True, env=env,
+            timeout=45,
+        )
+    except subprocess.TimeoutExpired as exc:
+        log.warning("piper TIMEOUT 45s phrase=%r voice=%s stdout=%r stderr=%r",
+                    phrase, Path(voice_onnx).name,
+                    (exc.stdout or b"")[:400], (exc.stderr or b"")[:400])
+        return False
+    except Exception as exc:
+        log.warning("piper spawn error: %r", exc)
+        return False
     if result.returncode != 0 or not out_path.exists() or out_path.stat().st_size <= 44:
+        size = out_path.stat().st_size if out_path.exists() else -1
+        log.warning("piper fail rc=%s size=%s phrase=%r voice=%s stderr=%r stdout=%r",
+                    result.returncode, size, phrase, Path(voice_onnx).name,
+                    (result.stderr or "")[-400:], (result.stdout or "")[-300:])
         return False
 
     # Resample to 16 kHz if the voice model outputs a different rate
@@ -660,6 +676,7 @@ def _generate_clips(phrases: list, voice_files: list, n_total: int,
     from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 
     generated, idx = 0, 0
+    failures = 0
     pbar = tqdm(total=remaining, desc=desc, unit="clip")
 
     def _submit(pool):
@@ -678,7 +695,15 @@ def _generate_clips(phrases: list, voice_files: list, n_total: int,
             for fut in done:
                 if fut.result():
                     generated += 1
+                    failures = 0
                     pbar.update(1)
+                else:
+                    failures += 1
+                    if failures >= 10 and generated == 0:
+                        pbar.close()
+                        raise RuntimeError(
+                            f"piper failed {failures} times in a row for {desc} — aborting"
+                        )
                 if generated + len(pending) < remaining:
                     pending.add(_submit(pool))
 
